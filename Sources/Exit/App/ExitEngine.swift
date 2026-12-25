@@ -17,6 +17,8 @@ final class ExitEngine: NSObject, WindowTrackerDelegate, EventInterceptorDelegat
     private var cancellables: Set<AnyCancellable> = []
     private var recentlyPlayed: [CGWindowID: Date] = [:]
     private var lastEffectID: String?
+    /// The effect each event's combination played last.
+    private var lastInCombo: [WindowEvent: String] = [:]
     private var focusCapture: DispatchWorkItem?
     private var refreshTimer: Timer?
 
@@ -90,6 +92,10 @@ final class ExitEngine: NSObject, WindowTrackerDelegate, EventInterceptorDelegat
             return randomEffect(for: event)
         case .random:
             return randomEffect(for: event)
+        case .combo:
+            let ready = Set(library.readyEffects(for: event).map(\.id))
+            let id = settings.combo(for: event).next(after: lastInCombo[event], ready: ready)
+            return id.flatMap { library.effect(id: $0) } ?? randomEffect(for: event)
         }
     }
 
@@ -141,11 +147,17 @@ final class ExitEngine: NSObject, WindowTrackerDelegate, EventInterceptorDelegat
         let scale = ScreenGeometry.screen(for: ScreenGeometry.toAppKit(window.frame))?.backingScaleFactor ?? 2
         let texture = snap?.texture ?? placeholderTexture(for: window, scale: scale)
         lastEffectID = effect.id
+        lastInCombo[event] = settings.assignment(for: event) == .combo ? effect.id : nil
         overlay.play(OverlayJob(effect: effect, event: event, frame: window.frame, texture: texture,
                                 hasSnapshot: snap != nil, cursor: cursorPosition, cornerRadius: cornerRadius,
-                                speed: settings.speed, shadow: true))
+                                speed: settings.speed(for: event), shadow: true))
         settings.playCount += 1
         if event != .open { snapshots.forget(window.windowID) }
+    }
+
+    /// The event a preview stands for when none is given.
+    static func previewEvent(for effect: Effect) -> WindowEvent {
+        effect.meta.events.contains(.close) ? .close : effect.meta.events.first ?? .close
     }
 
     /// Plays an effect on the demo window in the middle of the screen.
@@ -158,10 +170,10 @@ final class ExitEngine: NSObject, WindowTrackerDelegate, EventInterceptorDelegat
         let dark = AppAppearance.systemIsDark
         guard let img = Images.demoWindow(size: size, scale: screen.backingScaleFactor, dark: dark),
               let tex = Renderer.shared.makeTexture(from: img) else { return }
-        let ev = event ?? (effect.meta.events.contains(.close) ? .close : effect.meta.events.first ?? .close)
+        let ev = event ?? Self.previewEvent(for: effect)
         overlay.play(OverlayJob(effect: effect, event: ev, frame: frame, texture: tex, hasSnapshot: true,
                                 cursor: CGPoint(x: frame.minX + 26, y: frame.minY + 24), cornerRadius: Images.demoCorner,
-                                speed: settings.speed))
+                                speed: settings.speed(for: ev)))
     }
 
     // MARK: WindowTrackerDelegate

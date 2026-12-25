@@ -34,8 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let e = EffectLibrary.shared.effect(id: id) else { print("no effect \(id)"); exit(2) }
                 EffectLibrary.shared.compile(e, synchronously: true)
                 ExitEngine.shared.overlay.prewarm()
-                ExitEngine.shared.preview(e)
-                DispatchQueue.main.asyncAfter(deadline: .now() + e.meta.duration / Settings.shared.speed + 0.6) { exit(0) }
+                let event = ExitEngine.previewEvent(for: e)
+                ExitEngine.shared.preview(e, event: event)
+                DispatchQueue.main.asyncAfter(deadline: .now() + e.meta.duration / Settings.shared.speed(for: event) + 0.6) { exit(0) }
             }
             return
         }
@@ -205,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .off: T("Off", "关闭")
         case .random: T("Shuffle", "随机")
         case .effect(let id): EffectLibrary.shared.effect(id: id)?.meta.displayName ?? id
+        case .combo: T("Combination", "组合")
         }
     }
 
@@ -221,6 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add(T("Off", "关闭"), .off)
         add(T("Shuffle", "随机"), .random)
+        add(Settings.shared.combo(for: event).effects.isEmpty ? T("Combination…", "组合…") : T("Combination", "组合"), .combo,
+            tip: T("Only the effects you picked for this. Pick them in Settings → General.", "只播放你为它挑的几个特效，在“设置 → 通用”里挑选。"))
         m.addItem(.separator())
         for e in EffectLibrary.shared.effects where e.meta.events.contains(event) && e.isReady {
             add(e.meta.displayName, .effect(e.id), tip: e.meta.displayDescription)
@@ -233,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func assign(_ sender: NSMenuItem) {
         guard let box = sender.representedObject as? AssignmentBox else { return }
         Settings.shared.assignments[box.event] = box.assignment
+        // Nothing picked yet: that's done in Settings, where there are previews.
+        if box.assignment == .combo, Settings.shared.combo(for: box.event).effects.isEmpty { openSettings(tab: .general) }
     }
 
     @objc private func previewEffect(_ sender: NSMenuItem) {

@@ -88,6 +88,7 @@ private struct SidebarRow: View {
 
 struct GeneralPane: View {
     @ObservedObject var settings = Settings.shared
+    @State private var showEventSpeeds = !Settings.shared.eventSpeeds.isEmpty
 
     var body: some View {
         Form {
@@ -120,6 +121,11 @@ struct GeneralPane: View {
                         Text(String(format: "%.1f×", settings.speed)).monospacedDigit().frame(width: 40)
                     }
                 }
+                DisclosureGroup(T("Different speeds for…", "分别设置速度"), isExpanded: $showEventSpeeds) {
+                    ForEach([WindowEvent.close, .quit, .open, .minimize]) { event in
+                        EventSpeedRow(event: event)
+                    }
+                }
             }
             Section {
                 Toggle(isOn: $settings.preciseCapture) {
@@ -139,6 +145,31 @@ struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// One event's own speed; it follows the speed above until its slider is moved.
+private struct EventSpeedRow: View {
+    let event: WindowEvent
+    @ObservedObject var settings = Settings.shared
+
+    var body: some View {
+        let own = settings.eventSpeeds[event] != nil
+        LabeledContent {
+            HStack {
+                Slider(value: Binding(get: { settings.speed(for: event) }, set: { settings.eventSpeeds[event] = $0 }),
+                       in: 0.5...2.0, step: 0.1)
+                Text(String(format: "%.1f×", settings.speed(for: event))).monospacedDigit().frame(width: 40)
+                    .foregroundStyle(own ? .primary : .secondary)
+                Button { settings.eventSpeeds[event] = nil } label: { Image(systemName: "arrow.uturn.backward") }
+                    .buttonStyle(.borderless)
+                    .help(T("Follow the speed above", "跟随上面的速度"))
+                    .opacity(own ? 1 : 0).disabled(!own)
+            }
+        } label: {
+            Label(event.title, systemImage: event.symbol)
+            Text(own ? T("Its own speed", "单独设置") : T("Follows the speed above", "跟随上面的速度"))
+        }
     }
 }
 

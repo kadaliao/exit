@@ -18,7 +18,7 @@ struct EffectAssignmentRow: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Self.title(current)).foregroundStyle(.primary)
-                        Text(Self.subtitle(current)).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.subtitle(current, for: event)).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -43,14 +43,28 @@ struct EffectAssignmentRow: View {
         case .off: T("Off", "关闭")
         case .random: T("Shuffle", "随机")
         case .effect(let id): EffectLibrary.shared.effect(id: id)?.meta.displayName ?? id
+        case .combo: T("Combination", "组合")
         }
     }
 
-    static func subtitle(_ a: Assignment) -> String {
+    static func subtitle(_ a: Assignment, for event: WindowEvent) -> String {
         switch a {
         case .off: T("Nothing plays.", "不播放特效。")
         case .random: T("A different effect each time.", "每次随机换一个特效。")
         case .effect(let id): EffectLibrary.shared.effect(id: id)?.meta.displayDescription ?? ""
+        case .combo: comboSubtitle(for: event)
+        }
+    }
+
+    private static func comboSubtitle(for event: WindowEvent) -> String {
+        let combo = Settings.shared.combo(for: event)
+        let ready = Set(EffectLibrary.shared.readyEffects(for: event).map(\.id))
+        let n = combo.effects.filter(ready.contains).count
+        switch (n, combo.order) {
+        case (0, _): return T("No effects picked, so it shuffles all of them. Click to pick.", "还没有可用的特效，先按“随机”播放。点击挑选。")
+        case (1, _): return T("1 effect picked.", "挑了 1 个特效。")
+        case (_, .random): return T("One of \(n) picked effects each time.", "每次从挑选的 \(n) 个特效里随机播一个。")
+        case (_, .sequence): return T("\(n) picked effects, taking turns.", "挑选的 \(n) 个特效按顺序轮流播放。")
         }
     }
 }
@@ -61,6 +75,8 @@ struct EffectChooser: View {
     var done: () -> Void
     @ObservedObject var settings = Settings.shared
     @ObservedObject var library = EffectLibrary.shared
+    /// The choice to go back to when the combination is clicked off again.
+    @State private var previous = Assignment.random
 
     private let columns = [GridItem(.adaptive(minimum: 170, maximum: 210), spacing: 12)]
 
@@ -68,6 +84,9 @@ struct EffectChooser: View {
         let current = settings.assignment(for: event)
         let effects = library.effects.filter { $0.isReady && $0.meta.events.contains(event) }
         let shuffled = effects.filter { !settings.shuffleExcluded.contains($0.id) }.count
+        let combining = current == .combo
+        let combo = settings.combo(for: event)
+        let picked = combo.effects.filter { id in effects.contains { $0.id == id } }
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Label(event.title, systemImage: event.symbol).font(.headline)
@@ -75,6 +94,7 @@ struct EffectChooser: View {
                 Text(T("Hover to replay · ▶ plays it on your screen", "悬停可重播 · ▶ 在屏幕上实际播放"))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if combining { comboBar(combo.order) }
             ScrollView {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                     ChoiceTile(selected: current == .off, title: T("Off", "关闭"),
@@ -86,8 +106,18 @@ struct EffectChooser: View {
                                            "每次从 \(shuffled) 个特效里随机挑一个，可在“特效”页调整。"),
                                art: { SymbolArt(symbol: "shuffle", muted: false) },
                                action: { pick(.random) })
+                    ChoiceTile(selected: combining, title: T("Combination", "组合"),
+                               subtitle: combining
+                                   ? T("\(picked.count) picked. Click again to go back to one choice.", "已挑 \(picked.count) 个。再点一下回到单选。")
+                                   : T("Pick a few and play only those, shuffled or in order.", "挑几个特效，只播放这几个，随机或按顺序。"),
+                               art: { SymbolArt(symbol: "square.stack", muted: false) },
+                               action: toggleCombo)
                     ForEach(effects) { e in
-                        EffectTile(effect: e, event: event, selected: current == .effect(e.id)) { pick(.effect(e.id)) }
+                        let place = combining ? picked.firstIndex(of: e.id) : nil
+                        EffectTile(effect: e, event: event, selected: place != nil || current == .effect(e.id),
+                                   number: combo.order == .sequence ? place.map { $0 + 1 } : nil) {
+                            if combining { toggleInCombo(e.id) } else { pick(.effect(e.id)) }
+                        }
                     }
                 }
                 .padding(2)
@@ -101,18 +131,54 @@ struct EffectChooser: View {
         settings.assignments[event] = a
         done()
     }
+
+    // MARK: Combination: clicks add and remove effects, and the popover stays open
+
+    private func comboBar(_ order: Combo.Order) -> some View {
+        HStack(spacing: 10) {
+            Picker(T("Order", "顺序"), selection: Binding(get: { order }, set: { settings.combos[event, default: Combo()].order = $0 })) {
+                Text(T("Shuffle", "随机")).tag(Combo.Order.random)
+                Text(T("In order", "按顺序")).tag(Combo.Order.sequence)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            Text(order == .random
+                ? T("Click effects to add or remove them.", "点击特效加入或移出组合。")
+                : T("Click effects to add or remove them. They play in the order you click.", "点击特效加入或移出组合，按点选的先后轮流播放。"))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button(T("Done", "完成"), action: done)
+        }
+    }
+
+    private func toggleCombo() {
+        let current = settings.assignment(for: event)
+        if current == .combo {
+            settings.assignments[event] = previous
+        } else {
+            previous = current
+            settings.assignments[event] = .combo
+        }
+    }
+
+    private func toggleInCombo(_ id: String) {
+        var combo = settings.combo(for: event)
+        if let i = combo.effects.firstIndex(of: id) { combo.effects.remove(at: i) } else { combo.effects.append(id) }
+        settings.combos[event] = combo
+    }
 }
 
 private struct EffectTile: View {
     @ObservedObject var effect: Effect
     let event: WindowEvent
     let selected: Bool
+    /// Its turn in a combination that plays in order.
+    var number: Int?
     let action: () -> Void
     @State private var hovering = false
     @State private var replay = 0
 
     var body: some View {
-        ChoiceTile(selected: selected, hovering: hovering, title: effect.meta.displayName,
+        ChoiceTile(selected: selected, number: number, hovering: hovering, title: effect.meta.displayName,
                    subtitle: effect.meta.displayDescription ?? "",
                    art: {
                        ZStack(alignment: .bottomTrailing) {
@@ -139,6 +205,7 @@ private struct EffectTile: View {
 
 private struct ChoiceTile<Art: View>: View {
     let selected: Bool
+    var number: Int?
     var hovering = false
     let title: String
     let subtitle: String
@@ -156,7 +223,13 @@ private struct ChoiceTile<Art: View>: View {
             HStack(spacing: 4) {
                 Text(title).font(.callout.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
-                if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                if let number {
+                    Text("\(number)").font(.caption.bold()).monospacedDigit().foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.accentColor))
+                } else if selected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                }
             }
             Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
         }
@@ -183,11 +256,12 @@ struct AssignmentArt: View {
             } else {
                 SymbolArt(symbol: "questionmark", muted: true)
             }
+        case .combo: SymbolArt(symbol: "square.stack", muted: false)
         }
     }
 }
 
-/// The thumbnail backdrop with a symbol on it, for "Off" and "Shuffle".
+/// The thumbnail backdrop with a symbol on it, for "Off", "Shuffle" and "Combination".
 struct SymbolArt: View {
     let symbol: String
     let muted: Bool

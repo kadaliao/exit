@@ -6,8 +6,33 @@ enum Assignment: Codable, Hashable {
     case off
     case random
     case effect(String)
+    /// The event's own `Combo`.
+    case combo
 
     var effectID: String? { if case .effect(let id) = self { return id } else { return nil } }
+}
+
+/// A few effects picked for one event, which takes one of them each time.
+struct Combo: Codable, Equatable {
+    enum Order: String, Codable { case random, sequence }
+
+    /// Effect IDs, in the order they were picked.
+    var effects: [String] = []
+    var order: Order = .random
+
+    /// The effect to play after `last`, skipping any that aren't in `ready` (uninstalled, or don't
+    /// compile). nil when none of them can play.
+    func next(after last: String?, ready: Set<String>) -> String? {
+        var pool = effects.filter(ready.contains)
+        switch order {
+        case .random:
+            if pool.count > 1 { pool.removeAll { $0 == last } }
+            return pool.randomElement()
+        case .sequence:
+            guard let last, let i = effects.firstIndex(of: last) else { return pool.first }
+            return (effects[(i + 1)...] + effects[...i]).first(where: ready.contains)
+        }
+    }
 }
 
 /// All user preferences, persisted to UserDefaults.
@@ -32,10 +57,14 @@ final class Settings: ObservableObject {
         }
     }
     @Published var assignments: [WindowEvent: Assignment] { didSet { save(assignments, "assignments") } }
+    /// Picked effects per event; kept while the event is assigned something else.
+    @Published var combos: [WindowEvent: Combo] { didSet { save(combos, "combos") } }
     /// Effects excluded from random shuffle.
     @Published var shuffleExcluded: Set<String> { didSet { save(shuffleExcluded, "shuffleExcluded") } }
     @Published var excludedApps: [String] { didSet { d.set(excludedApps, forKey: "excludedApps") } }
     @Published var speed: Double { didSet { d.set(speed, forKey: "speed") } }
+    /// Speed per event; a missing entry follows `speed`.
+    @Published var eventSpeeds: [WindowEvent: Double] { didSet { save(eventSpeeds, "eventSpeeds") } }
     /// Hold ⌘W / ⌘Q / ⌘M and close-button clicks for a few milliseconds to grab the true last frame.
     @Published var preciseCapture: Bool { didSet { d.set(preciseCapture, forKey: "preciseCapture") } }
     /// Periodically refresh the focused window's snapshot so programmatic closes look right too.
@@ -100,6 +129,8 @@ final class Settings: ObservableObject {
         marketAutoInstall = d.bool(forKey: "marketAutoInstall")
         marketAutoUpdate = d.bool(forKey: "marketAutoUpdate")
         marketSeen = Settings.load(Set<String>.self, "marketSeen", d) ?? []
+        combos = Settings.load([WindowEvent: Combo].self, "combos", d) ?? [:]
+        eventSpeeds = Settings.load([WindowEvent: Double].self, "eventSpeeds", d) ?? [:]
         shuffleExcluded = Settings.load(Set<String>.self, "shuffleExcluded", d) ?? []
         assignments = Settings.load([WindowEvent: Assignment].self, "assignments", d) ?? [
             .close: .random,
@@ -110,6 +141,10 @@ final class Settings: ObservableObject {
     }
 
     func assignment(for event: WindowEvent) -> Assignment { assignments[event] ?? .off }
+
+    func combo(for event: WindowEvent) -> Combo { combos[event] ?? Combo() }
+
+    func speed(for event: WindowEvent) -> Double { eventSpeeds[event] ?? speed }
 
     /// false until the user picks an AI service, so the first installed CLI can be chosen for them.
     private(set) var hasChosenAIProvider: Bool

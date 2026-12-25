@@ -112,7 +112,8 @@ entrance too.
   Exit holds the input for a few milliseconds, photographs the window as it is, then lets
   it go. The animation starts from exactly what you saw — no stale picture, no grey box.
 - **More than closing.** Assign effects separately to closing a window, quitting an app,
-  opening a window and minimizing. Pick one, shuffle, or turn any of them off.
+  opening a window and minimizing. Pick one, shuffle, put together a few that play shuffled
+  or in order, or turn any of them off. Each can have its own speed, too.
 - **Effects are just files.** Each effect is one Metal shader in
   `~/Library/Application Support/Exit/Effects/`. Edit it and it recompiles the moment you
   save. Share it by sending the file. See the [authoring guide](docs/EFFECTS.md).
